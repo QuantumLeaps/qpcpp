@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -242,14 +242,13 @@ void QHsm::dispatch(
 #ifndef Q_UNSAFE
     std::uintptr_t const state_dis = m_temp.uint; // from invariant-300
 #endif
-    m_temp.fun = nullptr; // invalidate "stable state configuration"
 
     QS_CRIT_STAT
     QS_TRAN0_(QS_QEP_DISPATCH, s); // output QS record
 
     // process the event hierarchically...
     std::array <QStateHandler, MAX_PATH_LEN_> path; // entry path array
-    m_temp.fun = s;
+    m_temp.fun = s; // NOTE: also invalidates "stable state configuration"
     QState r; // state handler return value
     std::size_t ip = MAX_PATH_LEN_; // path index & fixed loop bound
     do {

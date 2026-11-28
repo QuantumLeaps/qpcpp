@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -29,8 +29,6 @@
 #ifndef QP_PORT_HPP_
 #define QP_PORT_HPP_
 
-#include <cstdint>        // Exact-width types. C++11 Standard
-#include <array>          // std::array<> template. C++11 Standard
 #include <pthread.h>      // POSIX-thread API
 #include "qp_config.hpp"  // QP configuration from the application
 
@@ -53,6 +51,9 @@
 
 // QF_LOG2 not defined -- use the internal LOG2() implementation
 
+// include files -------------------------------------------------------------
+#include "qp.hpp"        // QP platform-independent public interface
+
 namespace QP {
 namespace QF {
 
@@ -61,7 +62,7 @@ void enterCriticalSection_();
 void leaveCriticalSection_();
 
 // set clock tick rate and priority
-void setTickRate(uint32_t ticksPerSec, int tickPrio);
+void setTickRate(std::uint32_t ticksPerSec, int tickPrio);
 
 // clock tick callback
 void onClockTick();
@@ -76,11 +77,6 @@ void onClockTick();
 
 } // namespace QF
 } // namespace QP
-
-// include files -------------------------------------------------------------
-#include "qequeue.hpp"   // POSIX port needs the native event-queue
-#include "qmpool.hpp"    // POSIX port needs the native memory-pool
-#include "qp.hpp"        // QP platform-independent public interface
 
 //============================================================================
 // interface used only inside QF implementation, but not in applications

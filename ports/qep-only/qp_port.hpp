@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -36,9 +36,10 @@
 #define Q_ASSERT_STATIC(expr_)  static_assert((expr_), "QP static assert")
 
 // include files -------------------------------------------------------------
-#include <cstdint>        // Exact-width types. C++11 Standard
-#include <array>          // std::array<> template. C++11 Standard
 #include "qp_config.hpp"  // QP configuration from the application
+// event-pool type for the package-scope interface (not used by QEP)
+#define QF_EPOOL_TYPE_  QMPool
+
 #include "qp.hpp"         // QP platform-independent public interface
 
 #endif // QP_PORT_HPP_

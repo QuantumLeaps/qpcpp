@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -29,8 +29,6 @@
 #ifndef QP_PORT_HPP_
 #define QP_PORT_HPP_
 
-#include <cstdint>        // Exact-width types. C++11 Standard
-#include <array>          // std::array<> template. C++11 Standard
 #include "qp_config.hpp"  // QP configuration from the application
 
 // no-return function specifier (C++11 Standard)
@@ -82,79 +80,22 @@
 // Check if the code executes in the ISR context
 #define QK_ISR_CONTEXT_() (QP::QK::priv_.intNest != 0U)
 
-// QK-specific Interrupt Request handler BEGIN
-#ifdef __ARM_FP
-#define QK_IRQ_BEGIN(name_)                    \
-    void name_(void)                           \
-    __attribute__ ((interrupt ("irq")));       \
-    __attribute__ ((naked)) void name_(void) { \
-    __asm volatile (" SUB LR, LR, #4\n"        \
-    " SRSDB #31!\n"                            \
-    " CPS #31\n"                               \
-    " PUSH {R0-R3, R12}");                     \
-    __asm(" FMRX R12, FPSCR\n"                 \
-    " STMFD SP!, {R12}\n"                      \
-    " FMRX R12, FPEXC\n"                       \
-    " STMFD SP!, {R12}\n"                      \
-    " FSTMDBD SP!, {D0-D7}");                  \
-    __asm(" AND R3, SP, #4\n"                  \
-    " SUB SP, SP, R3\n"                        \
-    " PUSH {R3, LR}\n");                       \
-    ++QP::QK::priv_.intNest; {
-#else
-#define QK_IRQ_BEGIN(name_)                    \
-    void name_(void)                           \
-    __attribute__ ((target ("arm")));          \
-    __attribute__ ((naked)) void name_(void) { \
-    __asm volatile (" SUB LR, LR, #4\n"        \
-    " SRSDB #31!\n"                            \
-    " CPS #31\n"                               \
-    " PUSH {R0-R3, R12}");                     \
-    __asm(" AND R3, SP, #4\n"                  \
-    " SUB SP, SP, R3\n"                        \
-    " PUSH {R3, LR}\n");                       \
-    ++QP::QK::priv_.intNest; {
-#endif
+// QK-specific port initialization (clears SCTLR.VE), see NOTE4
+#define QK_INIT()   QK_init()
 
-// QK-specific Interrupt Request handler END
-#ifdef __ARM_FP
-#define QK_IRQ_END()                   \
-    } --QP::QK::priv_.intNest;         \
-    if (QP::QK::priv_.intNest == 0U) { \
-        if (QP::QK::sched_() != 0U) {  \
-            QP::QK::activate_();       \
-        }                              \
-    }                                  \
-    __asm volatile (" POP {R3, LR}\n"  \
-    " ADD SP, SP, R3");                \
-    __asm(" FLDMIAD SP!, {D0-D7}\n"    \
-    " LDMFD SP!, {R12}\n"              \
-    " FMXR FPEXC, R12 \n"              \
-    " LDMFD SP!, {R12} \n"             \
-    " FMXR FPSCR, R12");               \
-    __asm(" POP {R0-R3, R12}\n"        \
-    " RFEIA SP!");                     \
-}
-#else
-#define QK_IRQ_END()                   \
-    } --QP::QK::priv_.intNest;         \
-    if (QP::QK::priv_.intNest == 0U) { \
-        if (QP::QK::sched_() != 0U) {  \
-            QP::QK::activate_();       \
-        }                              \
-    }                                  \
-    __asm volatile (" POP {R3, LR}\n"  \
-    " ADD SP, SP, R3");                \
-    __asm volatile (" POP {R0-R3, R12}\n" \
-    " RFEIA SP!");                     \
-}
-#endif
+// Deprecated QK ISR macros, see NOTE5
+#define QK_IRQ_BEGIN(name_) void name_(void); void name_(void) {
+#define QK_IRQ_END()        }
 
 // include files -------------------------------------------------------------
-#include "qequeue.hpp"   // QK kernel uses the native QP event queue
-#include "qmpool.hpp"    // QK kernel uses the native QP memory pool
 #include "qp.hpp"        // QP framework
 #include "qk.hpp"        // QK kernel
+
+// prototypes of the QK port functions (qk_port.cpp)
+extern "C" {
+void QK_init(void);
+void QF_IRQ_Handler(void); // IRQ exception handler (dispatcher), NOTE4
+} // extern "C"
 
 //============================================================================
 // NOTE2:
@@ -168,6 +109,21 @@
 // which again never disables the FIQ-type interrupts. This policy allows
 // for nesting critical sections, which is necessary inside IRQ-type
 // interrupts that run with interrupts (IRQ) disabled.
+//
+// NOTE4:
+// All IRQ-type interrupts are "kernel-aware" and go through the IRQ
+// dispatcher QF_IRQ_Handler() (qk_port.cpp), which must be the target of
+// the IRQ exception vector at address 0x18 ("B QF_IRQ_Handler" in the
+// HALCoGen file sys_intvecs.asm). QK_init() clears SCTLR.VE ("IRQ offset
+// via VIC"), so that the IRQ goes through that vector, and checks the
+// vector. The application ISRs are plain functions (no "interrupt"
+// keyword), registered in the VIM RAM, which run with IRQ disabled.
+//
+// NOTE5:
+// The ISR macros QK_IRQ_BEGIN()/QK_IRQ_END() are no longer needed and
+// are provided only for compatibility with existing application code.
+// They now define a plain function. New code should define the ISRs as
+// plain functions.
 //
 
 #endif // QP_PORT_HPP_

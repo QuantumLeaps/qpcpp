@@ -1,8 +1,9 @@
 public
 qpcpp
 2027-12-31
+QP/C++ Real-Time Event Framework (RTEF)
 
-Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 
                    Q u a n t u m  L e a P s
                    ------------------------
@@ -26,4 +27,4 @@ explicitly for closed-source distribution.
 Quantum Leaps contact information:
 <www.state-machine.com/licensing>
 <info@state-machine.com>
-#442732CCC8432042A0A2A1EF6AF85063FB9C2244
+#C0FC036FCEF1CB718A82EFA5778E3BB6E24EB4EF

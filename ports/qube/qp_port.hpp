@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -28,8 +28,6 @@
 #ifndef QP_PORT_HPP_
 #define QP_PORT_HPP_
 
-#include <cstdint>        // Exact-width types. C++11 Standard
-#include <array>          // std::array<> template. C++11 Standard
 #include "qp_config.hpp"  // QP configuration from the application
 
 // no-return function specifier (C++11 Standard)
@@ -52,8 +50,6 @@
 // QF_LOG2 not defined -- use the internal LOG2() implementation
 
 // include files -------------------------------------------------------------
-#include "qequeue.hpp"   // Qube port uses QEQueue event-queue
-#include "qmpool.hpp"    // Qube port uses QMPool memory-pool
 #include "qp.hpp"        // QP platform-independent public interface
 
 namespace QP {

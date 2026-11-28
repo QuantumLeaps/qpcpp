@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -29,8 +29,6 @@
 #ifndef QP_PORT_HPP_
 #define QP_PORT_HPP_
 
-#include <cstdint>        // Exact-width types. C++11 Standard
-#include <array>          // std::array<> template. C++11 Standard
 #include "qp_config.hpp"  // QP configuration from the application
 
 // no-return function specifier (C++11 Standard)
@@ -43,8 +41,6 @@
 // include files -------------------------------------------------------------
 #include "ucos_ii.h"     // uC-OS2 API, port and compile-time configuration
 
-#include "qequeue.hpp"   // QP native queue for event deferral
-#include "qmpool.hpp"    // QP native QF memory pool
 #include "qp.hpp"        // QP platform-independent public interface
 
 // QF interrupt disable/enable for uC-OS2, NOTE1

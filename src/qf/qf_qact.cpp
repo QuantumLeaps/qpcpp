@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -99,13 +99,17 @@ void QActive::register_() noexcept {
     std::uint8_t prev_thre = m_pthre;
     std::uint8_t next_thre = m_pthre;
 
-    for (std::uint8_t p = m_prio - 1U; p > 0U; --p) {
+    for (std::uint8_t p = static_cast<std::uint8_t>(m_prio - 1U);
+         p > 0U; --p)
+    {
         if (QActive_registry_[p] != nullptr) {
             prev_thre = QActive_registry_[p]->m_pthre;
             break;
         }
     }
-    for (std::uint8_t p = m_prio + 1U; p <= QF_MAX_ACTIVE; ++p) {
+    for (std::uint8_t p = static_cast<std::uint8_t>(m_prio + 1U);
+         p <= QF_MAX_ACTIVE; ++p)
+    {
         if (QActive_registry_[p] != nullptr) {
             next_thre = QActive_registry_[p]->m_pthre;
             break;

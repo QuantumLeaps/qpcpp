@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -29,8 +29,6 @@
 #ifndef QP_PORT_HPP_
 #define QP_PORT_HPP_
 
-#include <cstdint>        // Exact-width types. C++11 Standard
-#include <array>          // std::array<> template. C++11 Standard
 #include <intrinsics.h>   // IAR intrinsic functions
 #include "qp_config.hpp"  // QP configuration from the application
 
@@ -69,11 +67,18 @@
     QF_INT_ENABLE(); \
 } while (false)
 
+// QV-specific port initialization (clears SCTLR.VE), see NOTE4
+#define QV_INIT()   QV_init()
+
 // include files -------------------------------------------------------------
-#include "qequeue.hpp"   // QV kernel uses the native QP event queue
-#include "qmpool.hpp"    // QV kernel uses the native QP memory pool
 #include "qp.hpp"        // QP framework
 #include "qv.hpp"        // QV kernel
+
+// prototypes of the QV port functions (qv_port.cpp)
+extern "C" {
+void QV_init(void);
+void QF_IRQ_Handler(void); // IRQ exception handler (dispatcher), NOTE4
+} // extern "C"
 
 //============================================================================
 // NOTE2:
@@ -87,6 +92,15 @@
 // which again never disables the FIQ-type interrupts. This policy allows
 // for nesting critical sections, which is necessary inside IRQ-type
 // interrupts that run with interrupts (IRQ) disabled.
+//
+// NOTE4:
+// All IRQ-type interrupts are "kernel-aware" and go through the IRQ
+// dispatcher QF_IRQ_Handler() (qv_port.cpp), which must be the target of
+// the IRQ exception vector at address 0x18 ("B QF_IRQ_Handler" in the
+// HALCoGen file sys_intvecs.asm). QV_init() clears SCTLR.VE ("IRQ offset
+// via VIC"), so that the IRQ goes through that vector, and checks the
+// vector. The application ISRs are plain functions (no "interrupt"
+// keyword), registered in the VIM RAM, which run with IRQ disabled.
 //
 
 #endif // QP_PORT_HPP_

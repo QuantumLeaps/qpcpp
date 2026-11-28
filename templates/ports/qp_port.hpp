@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -57,8 +57,6 @@
 //============================================================================
 #error "qp_port.hpp super-template is not compilable as is (see comment above)"
 
-#include <cstdint>        // Exact-width types. C++11 Standard
-#include <array>          // std::array<> template. C++11 Standard
 #include "qp_config.hpp"  // QP configuration from the application
 
 //############################################################################
@@ -113,8 +111,8 @@ void QF_crit_exit_(void);
     // hand-optimized LOG2 in assembly for Cortex-M0/M0+/M1(v6-M, v6S-M)
     #define QF_LOG2(n_) QF_qlog2(static_cast<std::uint32_t>(n_))
 
-    // hand-optimized quick LOG2 in assembly
-    extern "C" std::uint_fast8_t QF_qlog2(std::uint32_t x);
+    // NOTE: the prototype of QF_qlog2() follows the include of qp.h(pp)
+    // in the kernel sections (it needs the standard integer types)
 #else // ARMv7-M or higher
     // ARMv7-M or higher provide the CLZ instruction for fast LOG2
     #define QF_LOG2(n_) \
@@ -207,17 +205,20 @@ extern "C" void QV_init(void);
 #endif
 
 // include files
-#include "qequeue.hpp"   // QV kernel uses the native QP event queue
-#include "qmpool.hpp"    // QV kernel uses the native QP memory pool
 #include "qp.hpp"        // QP framework
 #include "qv.hpp"        // QV kernel
+
+#if (__ARM_ARCH == 6) // ARMv6-M?
+    // hand-optimized quick LOG2 in assembly
+    extern "C" std::uint_fast8_t QF_qlog2(std::uint32_t x);
+#endif // ARMv6-M
 
 //############################################################################
 // SECTION: QK KERNEL (preemptive, non-blocking, built-in)
 //
 // QK_ISR_CONTEXT_(): ARM Cortex-M and ARM Cortex-R QK ports;
 // QK_ISR_ENTRY()/QK_ISR_EXIT(): ARM Cortex-M QK ports;
-// QK_IRQ_BEGIN()/QK_IRQ_END(): ARM Cortex-R QK ports (taken from
+// QK_IRQ_BEGIN()/QK_IRQ_END(): ARM Cortex-R QK ports, deprecated (taken from
 // ports/arm-cr/qk/gnu); all other elements: ARM Cortex-M QK ports
 // (taken from ports/arm-cm/qk/gnu).
 //############################################################################
@@ -266,79 +267,22 @@ static inline uint32_t QK_get_IPSR(void) {
 #define QK_START()     __asm volatile ("msr CONTROL,%0" :: "r" (0) : )
 #endif
 
-// ARM Cortex-R only: QK-specific Interrupt Request handler BEGIN
-#ifdef __ARM_FP
-#define QK_IRQ_BEGIN(name_)                    \
-    void name_(void)                           \
-    __attribute__ ((interrupt ("irq")));       \
-    __attribute__ ((naked)) void name_(void) { \
-    __asm volatile (" SUB LR, LR, #4\n"        \
-    " SRSDB #31!\n"                            \
-    " CPS #31\n"                               \
-    " PUSH {R0-R3, R12}");                     \
-    __asm(" FMRX R12, FPSCR\n"                 \
-    " STMFD SP!, {R12}\n"                      \
-    " FMRX R12, FPEXC\n"                       \
-    " STMFD SP!, {R12}\n"                      \
-    " FSTMDBD SP!, {D0-D7}");                  \
-    __asm(" AND R3, SP, #4\n"                  \
-    " SUB SP, SP, R3\n"                        \
-    " PUSH {R3, LR}\n");                       \
-    ++QP::QK::priv_.intNest; {
-#else
-#define QK_IRQ_BEGIN(name_)                    \
-    void name_(void)                           \
-    __attribute__ ((target ("arm")));          \
-    __attribute__ ((naked)) void name_(void) { \
-    __asm volatile (" SUB LR, LR, #4\n"        \
-    " SRSDB #31!\n"                            \
-    " CPS #31\n"                               \
-    " PUSH {R0-R3, R12}");                     \
-    __asm(" AND R3, SP, #4\n"                  \
-    " SUB SP, SP, R3\n"                        \
-    " PUSH {R3, LR}\n");                       \
-    ++QP::QK::priv_.intNest; {
-#endif
-
-// ARM Cortex-R only: QK-specific Interrupt Request handler END
-#ifdef __ARM_FP
-#define QK_IRQ_END()                   \
-    } --QP::QK::priv_.intNest;         \
-    if (QP::QK::priv_.intNest == 0U) { \
-        if (QP::QK::sched_() != 0U) {  \
-            QP::QK::activate_();       \
-        }                              \
-    }                                  \
-    __asm volatile (" POP {R3, LR}\n"  \
-    " ADD SP, SP, R3");                \
-    __asm(" FLDMIAD SP!, {D0-D7}\n"    \
-    " LDMFD SP!, {R12}\n"              \
-    " FMXR FPEXC, R12 \n"              \
-    " LDMFD SP!, {R12} \n"             \
-    " FMXR FPSCR, R12");               \
-    __asm(" POP {R0-R3, R12}\n"        \
-    " RFEIA SP!");                     \
-}
-#else
-#define QK_IRQ_END()                   \
-    } --QP::QK::priv_.intNest;         \
-    if (QP::QK::priv_.intNest == 0U) { \
-        if (QP::QK::sched_() != 0U) {  \
-            QP::QK::activate_();       \
-        }                              \
-    }                                  \
-    __asm volatile (" POP {R3, LR}\n"  \
-    " ADD SP, SP, R3");                \
-    __asm volatile (" POP {R0-R3, R12}\n" \
-    " RFEIA SP!");                     \
-}
-#endif
+// ARM Cortex-R only: deprecated QK ISR macros (taken from ports/arm-cr/qk/gnu).
+// The ARM Cortex-R QK ports dispatch every IRQ through the dispatcher
+// QF_IRQ_Handler() (qk_port), and the application ISRs are plain C
+// functions. These macros define a plain C function and are provided
+// only for compatibility with existing application code.
+#define QK_IRQ_BEGIN(name_) void name_(void); void name_(void) {
+#define QK_IRQ_END()        }
 
 // include files
-#include "qequeue.hpp"   // QK kernel uses the native QP event queue
-#include "qmpool.hpp"    // QK kernel uses the native QP memory pool
 #include "qp.hpp"        // QP framework
 #include "qk.hpp"        // QK kernel
+
+#if (__ARM_ARCH == 6) // ARMv6-M?
+    // hand-optimized quick LOG2 in assembly
+    extern "C" std::uint_fast8_t QF_qlog2(std::uint32_t x);
+#endif // ARMv6-M
 
 // prototypes
 extern "C" {
@@ -413,10 +357,13 @@ static inline std::uint32_t QXK_get_IPSR() {
 #endif
 
 // include files
-#include "qequeue.hpp"   // QXK kernel uses the native QP event queue
-#include "qmpool.hpp"    // QXK kernel uses the native QP memory pool
 #include "qp.hpp"        // QP framework
 #include "qxk.hpp"       // QXK kernel
+
+#if (__ARM_ARCH == 6) // ARMv6-M?
+    // hand-optimized quick LOG2 in assembly
+    extern "C" std::uint_fast8_t QF_qlog2(std::uint32_t x);
+#endif // ARMv6-M
 
 // prototypes
 extern "C" {
@@ -443,8 +390,6 @@ extern QXK_activator const QXK_actAddr_; // address of QXK::activate_()
 #include <pthread.h>      // POSIX-thread API (POSIX port)
 
 // include files
-#include "qequeue.hpp"   // the port uses the native QP event queue
-#include "qmpool.hpp"    // the port uses the native QP memory pool
 #include "qp.hpp"        // QP platform-independent public interface
 
 // interface used only inside QF implementation, but not in applications

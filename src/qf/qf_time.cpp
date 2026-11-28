@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -61,17 +61,18 @@ QTimeEvt::QTimeEvt(
     m_ctr(0U),        // time event disarmed
     m_interval(0U),   // not periodic
     m_tickRate(static_cast<std::uint8_t>(tickRate)), // associated tickRate
-    m_flags(QTE_FLAG_WAS_DISARMED) // the first timeout is valid
+    m_flags(0U),      // not linked
+    m_nPosted(0U),    // no timeouts posted and not acknowledged
+    m_nStale(0U)      // no stale timeouts: the first timeout is valid
 {
-    QF_CRIT_STAT
-    QF_CRIT_ENTRY();
+    // NOTE: the constructor does NOT enter a critical section, because
+    // it might execute during the static initialization (before main())
 
-    // the signal must be != 0, but other reserved signals are allowed
-    Q_REQUIRE_INCRIT(300, sig != 0U);
+    // the signal must not overlap the reserved signals
+    Q_REQUIRE_LOCAL(300, sig >= Q_USER_SIG);
 
     // the tick rate must be in the configured range
-    Q_REQUIRE_INCRIT(310, tickRate < QF_MAX_TICK_RATE);
-    QF_CRIT_EXIT();
+    Q_REQUIRE_LOCAL(310, tickRate < QF_MAX_TICK_RATE);
 
     refCtr_ = 0U; // adjust from the QEvt(sig) ctor
 }
@@ -94,10 +95,10 @@ void QTimeEvt::armX(
     QTimeEvtCtr const ctr = m_ctr;
 #endif
 
-    std::uint8_t const tickRate = m_tickRate;
-
     // nTicks must be != 0 for arming a time event
     Q_REQUIRE_INCRIT(440, nTicks != 0U);
+
+    std::uint8_t const tickRate = m_tickRate;
 
     // the time event must not be already armed
     Q_REQUIRE_INCRIT(450, ctr == 0U);
@@ -111,10 +112,8 @@ void QTimeEvt::armX(
     m_ctr = static_cast<QTimeEvtCtr>(nTicks);
     m_interval = static_cast<QTimeEvtCtr>(interval);
 
-    // a timeout posted earlier and not acknowledged yet becomes stale
-    if (QTE_flagIsSet(m_flags, QTE_FLAG_POSTED)) {
-        m_flags = QTE_flagClr(m_flags, QTE_FLAG_WAS_DISARMED);
-    }
+    // all timeouts posted earlier and not acknowledged yet become stale
+    m_nStale = m_nPosted;
 
     // is the time event unlinked?
     // NOTE: For the duration of a single clock tick of the specified tick
@@ -128,8 +127,7 @@ void QTimeEvt::armX(
         // QTimeEvt_head_[tickRate].m_next. Again, this is to keep any
         // changes to the main list exclusively inside QTimeEvt::tick().
 
-        // mark as linked
-        m_flags = QTE_flagSet(m_flags, QTE_FLAG_IS_LINKED);
+        m_flags = QTE_flagSet(m_flags, QTE_FLAG_IS_LINKED); // mark as linked
         m_next = QTimeEvt_head_[tickRate].toTimeEvt();
         QTimeEvt_head_[tickRate].m_act = this;
     }
@@ -182,10 +180,8 @@ bool QTimeEvt::disarm() noexcept {
         QS_END_PRE()
     }
 
-    // a timeout posted earlier and not acknowledged yet becomes stale
-    if (QTE_flagIsSet(m_flags, QTE_FLAG_POSTED)) {
-        m_flags = QTE_flagClr(m_flags, QTE_FLAG_WAS_DISARMED);
-    }
+    // all timeouts posted earlier and not acknowledged yet become stale
+    m_nStale = m_nPosted;
 
     QF_CRIT_EXIT();
 
@@ -220,10 +216,8 @@ bool QTimeEvt::rearm(std::uint32_t const nTicks) noexcept {
 
     m_ctr = static_cast<QTimeEvtCtr>(nTicks);
 
-    // a timeout posted earlier and not acknowledged yet becomes stale
-    if (QTE_flagIsSet(m_flags, QTE_FLAG_POSTED)) {
-        m_flags = QTE_flagClr(m_flags, QTE_FLAG_WAS_DISARMED);
-    }
+    // all timeouts posted earlier and not acknowledged yet become stale
+    m_nStale = m_nPosted;
 
     // was the time evt not running?
     bool wasArmed = false;
@@ -271,13 +265,20 @@ bool QTimeEvt::wasDisarmed() noexcept {
     QF_CRIT_STAT
     QF_CRIT_ENTRY();
 
-    // is the timeout being processed valid (not stale)?
-    bool const wasDisarmed = QTE_flagIsSet(m_flags, QTE_FLAG_WAS_DISARMED);
+    // the stale timeouts are always the oldest of the posted timeouts
+    Q_ASSERT_INCRIT(710, m_nStale <= m_nPosted);
 
-    // acknowledge the timeout (SIDE EFFECT!): the next timeout is valid,
-    // unless the time event is armed, rearmed, or disarmed before it arrives
-    m_flags = QTE_flagSet(m_flags, QTE_FLAG_WAS_DISARMED);
-    m_flags = QTE_flagClr(m_flags, QTE_FLAG_POSTED);
+    // is the timeout being processed (the oldest one) valid (not stale)?
+    bool const wasDisarmed = (m_nStale == 0U);
+
+    // acknowledge the timeout (SIDE EFFECT!): one less timeout is posted
+    // and, if it was stale, one less timeout is stale
+    if (m_nStale != 0U) {
+        --m_nStale;
+    }
+    if (m_nPosted != 0U) {
+        --m_nPosted;
+    }
 
     QF_CRIT_EXIT();
 
@@ -302,6 +303,13 @@ void QTimeEvt::tick(
     QTimeEvt *prev = &QTimeEvt_head_[tickRate];
     ++prev->m_ctr;
 
+    // detach the list of the time events armed before this tick (the
+    // "freshly armed" list). The time events armed while this tick is being
+    // processed (by ISRs or by preempting AOs) are linked into the new
+    // "freshly armed" list and wait for the next tick.
+    QTimeEvt *fresh = prev->toTimeEvt();
+    prev->m_act = nullptr;
+
     QS_BEGIN_PRE(QS_QF_TICK, 0U)
         QS_TEC_PRE(prev->m_ctr); // tick ctr
         QS_U8_PRE(tickRate);     // tick rate
@@ -312,14 +320,14 @@ void QTimeEvt::tick(
         QTimeEvt *te = prev->m_next; // advance down the time evt. list
 
         if (te == nullptr) { // end of the list?
-            // set 'te' to the newly-armed linked list
-            te = QTimeEvt_head_[tickRate].toTimeEvt();
-            if (te == nullptr) { // no newly-armed time events?
+            // set 'te' to the list detached at the beginning of this tick
+            te = fresh;
+            if (te == nullptr) { // nothing (more) to append?
                 break; // terminate the loop
             }
+            fresh = nullptr; // append only once per tick
 
             prev->m_next = te;
-            QTimeEvt_head_[tickRate].m_act = nullptr;
         }
 
         QTimeEvtCtr ctr = te->m_ctr; // get member into temporary
@@ -379,7 +387,7 @@ bool QTimeEvt::noActive(std::uint_fast8_t const tickRate) noexcept {
 }
 
 //............................................................................
-// private default ctor
+// default ctor (used only for the time-event list heads QTimeEvt_head_[])
 QTimeEvt::QTimeEvt() noexcept
   : QEvt(0U),          // signal for this time event
     m_next(nullptr),   // time event not linked
@@ -387,7 +395,9 @@ QTimeEvt::QTimeEvt() noexcept
     m_ctr(0U),         // time event disarmed
     m_interval(0U),    // no periodic operation
     m_tickRate(0U),    // default tick rate
-    m_flags(QTE_FLAG_WAS_DISARMED) // the first timeout is valid
+    m_flags(0U),       // not linked
+    m_nPosted(0U),     // no timeouts posted and not acknowledged
+    m_nStale(0U)       // no stale timeouts: the first timeout is valid
 {}
 
 //............................................................................
@@ -423,7 +433,11 @@ QTimeEvt *QTimeEvt::expire_(
     }
 
     // the timeout is posted (by the caller), but not acknowledged yet
-    m_flags = QTE_flagSet(m_flags, QTE_FLAG_POSTED);
+    // NOTE: the counter saturates, which matters only for applications
+    // that never acknowledge timeouts with QTimeEvt::wasDisarmed()
+    if (m_nPosted < 0xFFU) {
+        ++m_nPosted;
+    }
 
     QS_BEGIN_PRE(QS_QF_TIMEEVT_POST, act->m_prio)
         QS_TIME_PRE();            // timestamp

@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -29,8 +29,6 @@
 #ifndef QP_PORT_HPP_
 #define QP_PORT_HPP_
 
-#include <cstdint>         // Exact-width types. C++11 Standard
-#include <array>           // std::array<> template. C++11 Standard
 #include "qp_config.hpp"   // QP configuration from the application
 #include <zephyr/kernel.h> // Zephyr kernel API
 
@@ -56,8 +54,6 @@
 #endif
 
 // include files -------------------------------------------------------------
-#include "qequeue.hpp"     // used for event deferral
-#include "qmpool.hpp"      // this QP port uses the native QF memory pool
 #include "qp.hpp"          // QP platform-independent public interface
 
 namespace QP {

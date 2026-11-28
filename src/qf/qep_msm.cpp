@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -239,6 +239,9 @@ void QMsm::dispatch(
         }
         else { // must be tran. to history
             QMState const * const hist = m_state.obj; // save history
+
+            // the history state must be valid
+            Q_ASSERT_LOCAL(370, hist != nullptr);
             m_state.obj = t; // restore the original state
 
             QS_TRAN_SEG_(QS_QEP_TRAN_HIST,
@@ -322,9 +325,6 @@ void QMsm::exitToTranSource_(
     QS_CRIT_STAT
 
     // exit states from the current state to the tran. source state
-    // NOTE: the following loop does not need the fixed loop bound check
-    // because the path from the current state to the tran.source has
-    // been already checked in the invariant 341.
     QMState const *s = curr_state;
     while (s != tran_source) {
         if (s->exitAction != nullptr) { // exit action provided?
@@ -350,6 +350,10 @@ QState QMsm::enterHistory_(
     QMState const *s = hist;
     std::size_t ip = 0U; // entry path index
     while (s != m_state.obj) {
+        // the history must be nested in the current state, so the top
+        // of the state hierarchy must not be reached (corrupt history?)
+        Q_INVARIANT_LOCAL(600, s != nullptr);
+
         if (s->entryAction != nullptr) { // does s have an entry action?
             Q_INVARIANT_LOCAL(610, ip < (MAX_NEST_DEPTH_ - 1U));
             path[ip] = s;

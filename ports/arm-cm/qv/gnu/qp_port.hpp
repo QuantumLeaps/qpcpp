@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -29,8 +29,6 @@
 #ifndef QP_PORT_HPP_
 #define QP_PORT_HPP_
 
-#include <cstdint>        // Exact-width types. C++11 Standard
-#include <array>          // std::array<> template. C++11 Standard
 #include "qp_config.hpp"  // QP configuration from the application
 
 // no-return function specifier (C++11 Standard)
@@ -63,8 +61,6 @@
     // hand-optimized LOG2 in assembly for Cortex-M0/M0+/M1(v6-M, v6S-M)
     #define QF_LOG2(n_) QF_qlog2(static_cast<std::uint32_t>(n_))
 
-    // hand-optimized quick LOG2 in assembly
-    extern "C" std::uint_fast8_t QF_qlog2(std::uint32_t x);
 #else // ARMv7-M or higher
     // ARMv7-M or higher provide the CLZ instruction for fast LOG2
     #define QF_LOG2(n_) \
@@ -139,10 +135,13 @@ extern "C" void QV_init(void);
 #endif
 
 // include files -------------------------------------------------------------
-#include "qequeue.hpp"   // QV kernel uses the native QP event queue
-#include "qmpool.hpp"    // QV kernel uses the native QP memory pool
 #include "qp.hpp"        // QP framework
 #include "qv.hpp"        // QV kernel
+
+#if (__ARM_ARCH == 6) // ARMv6-M?
+    // hand-optimized quick LOG2 in assembly
+    extern "C" std::uint_fast8_t QF_qlog2(std::uint32_t x);
+#endif // ARMv6-M
 
 // prototypes
 extern "C" {
@@ -158,12 +157,10 @@ void QF_crit_exit_(void);
 // NOTE1:
 // The critical section policy does not use the "saving and restoring"
 // interrupt status policy (macro QF_CRIT_STAT is defined to nothing).
-// However, this the QF critical sections might still be able to nest,
-// depending on the implementation of the QF_crit_entry_()/QF_crit_exit_()
-// functions. They are defined as "weak" in the qv_port.c module,
-// so the application can provide a different implementation.
-// Please see the definitions of the interrupt and critical-section
-// functions in the qv_port.c module for details.
+// The QF critical sections must NOT nest. The functions
+// QF_int_disable_()/QF_int_enable_() and QF_crit_entry_()/QF_crit_exit_(),
+// defined in the qv_port.cpp module, check this at run time (error ids
+// 100, 101, 110, 111) and must not be replaced by the application.
 //
 // NOTE2:
 // On Cortex-M0/M0+/M1 (architecture ARMv6-M, ARMv6S-M), the interrupt

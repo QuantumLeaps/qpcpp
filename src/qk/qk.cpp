@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -359,6 +359,9 @@ void QActive::start(
 
     QF_CRIT_STAT
     QF_CRIT_ENTRY();
+
+    // the AO must be constructed (the state is set by the constructor)
+    Q_REQUIRE_INCRIT(900, m_state.fun != nullptr);
 
     // stack storage must NOT be provided for an AO (QK does not need it)
     Q_REQUIRE_INCRIT(910, stkSto == nullptr);

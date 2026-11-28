@@ -1,7 +1,7 @@
 //============================================================================
 // QP/C++ Real-Time Event Framework (RTEF)
 //
-// Copyright (C) 2005-2026 Quantum Leaps, LLC. All rights reserved.
+// Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
 //                    ------------------------
@@ -40,10 +40,11 @@ extern QSignal QActive_maxPubSignal_;
 #if (QF_MAX_TICK_RATE > 0U)
 extern std::array<QTimeEvt, QF_MAX_TICK_RATE> QTimeEvt_head_;
 
-// Bitmasks are for the QTimeEvt::flags attribute
+// Bitmask for the QTimeEvt::m_flags attribute
 constexpr std::uint8_t QTE_FLAG_IS_LINKED    {1U << 7U}; // linked in its tick-rate list
-constexpr std::uint8_t QTE_FLAG_WAS_DISARMED {1U << 6U}; // the next timeout is valid
-constexpr std::uint8_t QTE_FLAG_POSTED       {1U << 5U}; // timeout posted, not acknowledged
+// NOTE: the flags of the QS-RX time-event query (Query-TE) are derived
+// from the counters QTimeEvt::m_nStale and QTimeEvt::m_nPosted in
+// QTimeEvt::getFlags()
 
 // operations on the QTimeEvt::flags attribute, performed in std::uint32_t,
 // so that the 8-bit operands are NOT promoted to (signed) int
