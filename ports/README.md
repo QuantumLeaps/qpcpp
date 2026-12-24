@@ -7,41 +7,25 @@ been **removed from the open-source GPL distribution**:
 qpcpp
 |
 \---ports
-    +---arm-cm
-    |   +---qxk
-    |   |   +---armclang
-    |   |   |       qxk_port.cpp
-    |   |   |       qp_port.hpp
-    |   |   |       qs_port.hpp
-    |   |   |
-    |   |   +---config
-    |   |   |       qp_config.hpp
-    |   |   |
-    |   |   +---gnu
-    |   |   |       qxk_port.cpp
-    |   |   |       qp_port.hpp
-    |   |   |       qs_port.hpp
-    |   |   |
-    |   |   \---iar
-    |   |           qxk_port.cpp
-    |   |           qp_port.hpp
-    |   |           qs_port.hpp
-    |   |
-    |   \---qutest
-    |           qp_port.hpp
-    |           qs_port.hpp
-    |
-    +---posix-qutest
-    |       qp_port.hpp
-    |       qs_port.hpp
-    |       qutest_port.cpp
-    |       safe_std.hpp
-    |
-    \---win32-qutest
-            qp_port.hpp
-            qs_port.hpp
-            qutest_port.cpp
-            safe_std.hpp
+    \---arm-cm
+        \---qxk
+            +---armclang
+            |       qxk_port.cpp
+            |       qp_port.hpp
+            |       qs_port.hpp
+            |
+            +---config
+            |       qp_config.hpp
+            |
+            +---gnu
+            |       qxk_port.cpp
+            |       qp_port.hpp
+            |       qs_port.hpp
+            |
+            \---iar
+                    qxk_port.cpp
+                    qp_port.hpp
+                    qs_port.hpp
 ```
 
 > NOTE: These files are available to the [commercial licensees][com] with

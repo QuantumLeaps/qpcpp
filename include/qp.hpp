@@ -37,10 +37,10 @@
 #include <array>    // class template std::array (ISO/IEC 14882:2017 26.3.7)
 
 //============================================================================
-#define QP_VERSION_STR  "8.1.7"
-#define QP_VERSION      817U
-// <VER>=817 <DATE>=261209
-#define QP_RELEASE      0x644EA83EU
+#define QP_VERSION_STR  "8.2.0"
+#define QP_VERSION      820U
+// <VER>=820 <DATE>=270112
+#define QP_RELEASE      0x5F002ACBU
 
 //----------------------------------------------------------------------------
 // default configuration settings
@@ -796,10 +796,10 @@ private:
     void * m_act;
     QTimeEvtCtr m_ctr;
     QTimeEvtCtr m_interval;
+    QEQueueCtr m_nPosted;
+    QEQueueCtr m_nStale;
     std::uint8_t m_tickRate;
     std::uint8_t m_flags;
-    std::uint8_t m_nPosted;
-    std::uint8_t m_nStale;
 
 public:
     QTimeEvt(

@@ -1,8 +1,7 @@
-# Available QP/C++++-Extras
+# Available QP/C++-Extras
 The open source GPL distribution of QP/C++ can be augmented by the
 [QP/C++ Extras][Extras], which provide more advanced QP/C++ features, such as:
 
-- QS software tracing component (QP Spy);
 - QXK real-time kernel component;
 - Static-analysis configuration and automation scripts for the PC-Lint-Plus static analysis tool;
 - Test suite (for the QUTest trace-based test harness?) that demonstrates
@@ -26,18 +25,9 @@ QP/C++ Extras consist of the following directories and files:
 qpcpp/             // qpcpp installation directory
 |
 +---include/
-|       qs.hpp     // QS target-resident software tracing public header file
-|       qs_pkg.hpp // QS target-resident software tracing package-scope header
 |       qxk.hpp    // QXK dual-mode real-time kernel header file
 |
 +---src/
-|   |
-|   +---qs/      // QS target-resident software tracing component implementation
-|   |       qs.cpp
-|   |       qs_64bit.cpp
-|   |       qs_fp.cpp
-|   |       qs_rx.cpp
-|   |       qutest.cpp
 |   |
 |   \---qxk/      // QXK dual-mode component implementation
 |           qxk.cpp
@@ -46,38 +36,22 @@ qpcpp/             // qpcpp installation directory
 |           qxk_xthr.cpp
 |
 +---ports/
-|   +---arm-cm/
-|   |   +---qxk/
-|   |   |   +---armclang/
-|   |   |   |       qxk_port.cpp
-|   |   |   |       qp_port.hpp
-|   |   |   |       qs_port.hpp
-|   |   |   |
-|   |   |   +---gnu/
-|   |   |   |       qxk_port.cpp
-|   |   |   |       qp_port.hpp
-|   |   |   |       qs_port.hpp
-|   |   |   |
-|   |   |   \---iar/
-|   |   |           qxk_port.cpp
-|   |   |           qp_port.hpp
-|   |   |           qs_port.hpp
-|   |   |
-|   |   \---qutest/
-|   |           qp_port.hpp
-|   |           qs_port.hpp
-|   |
-|   +---posix-qutest/
-|   |       qp_port.hpp
-|   |       qs_port.hpp
-|   |       qutest_port.cpp
-|   |       safe_std.hpp
-|   |
-|   \---win32-qutest/
-|           qp_port.hpp
-|           qs_port.hpp
-|           qutest_port.cpp
-|           safe_std.hpp
+|   \---arm-cm/
+|       \---qxk/
+|           +---armclang/
+|           |       qxk_port.cpp
+|           |       qp_port.hpp
+|           |       qs_port.hpp
+|           |
+|           +---gnu/
+|           |       qxk_port.cpp
+|           |       qp_port.hpp
+|           |       qs_port.hpp
+|           |
+|           \---iar/
+|                   qxk_port.cpp
+|                   qp_port.hpp
+|                   qs_port.hpp
 |
 |
 +---static-analysis/

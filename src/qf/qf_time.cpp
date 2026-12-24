@@ -60,10 +60,10 @@ QTimeEvt::QTimeEvt(
     m_act(act),       // associated AO
     m_ctr(0U),        // time event disarmed
     m_interval(0U),   // not periodic
-    m_tickRate(static_cast<std::uint8_t>(tickRate)), // associated tickRate
-    m_flags(0U),      // not linked
     m_nPosted(0U),    // no timeouts posted and not acknowledged
-    m_nStale(0U)      // no stale timeouts: the first timeout is valid
+    m_nStale(0U),     // no stale timeouts: the first timeout is valid
+    m_tickRate(static_cast<std::uint8_t>(tickRate)), // associated tickRate
+    m_flags(0U)       // not linked
 {
     // NOTE: the constructor does NOT enter a critical section, because
     // it might execute during the static initialization (before main())
@@ -394,10 +394,10 @@ QTimeEvt::QTimeEvt() noexcept
     m_act(nullptr),    // not associated with any AO
     m_ctr(0U),         // time event disarmed
     m_interval(0U),    // no periodic operation
-    m_tickRate(0U),    // default tick rate
-    m_flags(0U),       // not linked
     m_nPosted(0U),     // no timeouts posted and not acknowledged
-    m_nStale(0U)       // no stale timeouts: the first timeout is valid
+    m_nStale(0U),      // no stale timeouts: the first timeout is valid
+    m_tickRate(0U),    // default tick rate
+    m_flags(0U)        // not linked
 {}
 
 //............................................................................
@@ -433,9 +433,10 @@ QTimeEvt *QTimeEvt::expire_(
     }
 
     // the timeout is posted (by the caller), but not acknowledged yet
-    // NOTE: the counter saturates, which matters only for applications
+    // NOTE: the counter saturates. Its range is that of the native event
+    // queue (QF_EQUEUE_CTR_SIZE), so this matters only for applications
     // that never acknowledge timeouts with QTimeEvt::wasDisarmed()
-    if (m_nPosted < 0xFFU) {
+    if (m_nPosted < QTE_MAX_POSTED) {
         ++m_nPosted;
     }
 

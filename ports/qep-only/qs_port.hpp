@@ -37,11 +37,6 @@
     #define QS_FUN_PTR_SIZE 4U
 #endif
 
-namespace QP {
-void QS_output(void);    // handle the QS output
-void QS_rx_input(void);  // handle the QS-RX input
-}
-
 //============================================================================
 // NOTE: QS might be used with or without other QP components, in which
 // case the separate definitions of the macros QF_CRIT_STAT, QF_CRIT_ENTRY(),

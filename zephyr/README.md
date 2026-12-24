@@ -1,40 +1,13 @@
-[![QP Zephyr Module](./qp-zephyr.jpg)](https://www.state-machine.com/qpcpp/zephyr.html)
+# QP/C++ Zephyr Module Definition
+This directory contains only the
+[Zephyr module](https://docs.zephyrproject.org/latest/develop/modules.html)
+definition `module.yml` of QP/C++. Zephyr requires this file to be located
+in the `zephyr` directory at the root of the module (`qpcpp/zephyr`).
 
-# About the QPCPP Zephyr Module
-This directory defines the
-[QP/C++ real-time event framework](https://github.com/QuantumLeaps/qpcpp)
-as a [Zephyr module](https://docs.zephyrproject.org/latest/develop/modules.html).
+The actual QP/C++ port to Zephyr (`qp_port.hpp`, `qf_port.cpp`, `qs_port.hpp`,
+`CMakeLists.txt`, `Kconfig`) is located in
+[`qpcpp/ports/zephyr`](../ports/zephyr), like all other QP/C++ ports.
+See [`qpcpp/ports/zephyr/README.md`](../ports/zephyr/README.md) for how to use
+the module, and [`qpcpp/examples/zephyr`](../examples/zephyr) for examples.
 
-# How to use
-Example of use is provided in the related repository
-[qpcpp-zephyr-app](https://github.com/QuantumLeaps/qpcpp-zephyr-app)
-
-To create your own QP-Zephyr project, you can clone that repository
-and customize it to your needs:
-
-```bash
-git clone https://github.com/QuantumLeaps/qpcpp-zephyr-app <my-project> --recurse-submodules --depth 1
-```
-where `<my-project>` is the name of your project.
-
-
-## Configuring the QPCPP Zephyr Module
-The `Kconfig` file provides configuration `CONFIG_QPCPP` to activate the QPCPP module
-in Zephyr. To do so, you need to add the following line to your `prj.conf`:
-
-```ini
-CONFIG_QPCPP=y
-```
-
-## Option for Activating QSPY Software Tracing
-The QP/C++ Zephyr Module supports the
-[QSPY Software Tracing](https://www.state-machine.com/qtools/qpspy.html)
-option and will add the appropriate macros and files to build the "QSPY"
-configuration.
-
-If you wish to enable "QSPY" you can provide the option "QSPY"
-in the command-line for the build. For example:
-
-```bash
-west build -b nucleo_h743zi -- -DQSPY=ON
-```
+> NOTE: Up to QP/C++ 8.1.x, the whole Zephyr port was located here.

@@ -45,23 +45,58 @@
     #error FreeRTOS configMAX_PRIORITIES must not be less than QF_MAX_ACTIVE
 #endif
 
+// critical section for the "FromISR" APIs (port-internal), see NOTE4
+#ifndef ESP_PLATFORM
+
+#define QF_ISR_CRIT_STAT_    UBaseType_t uxSavedInterruptStatus;
+#define QF_ISR_CRIT_ENTRY_() \
+    (uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR())
+#define QF_ISR_CRIT_EXIT_()  \
+    portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus)
+
+#else // ESP-IDF, see NOTE5 in qp_port.hpp
+
+#define QF_ISR_CRIT_STAT_
+#define QF_ISR_CRIT_ENTRY_() taskENTER_CRITICAL_ISR(&QF_spinlock)
+#define QF_ISR_CRIT_EXIT_()  taskEXIT_CRITICAL_ISR(&QF_spinlock)
+
+// the spinlock of all QF critical sections
+portMUX_TYPE QF_spinlock = portMUX_INITIALIZER_UNLOCKED;
+
+#endif // ESP_PLATFORM
+
 //============================================================================
 namespace { // anonymous namespace with local definitions
 
 Q_DEFINE_THIS_MODULE("qf_port")
 
+#ifdef ESP_PLATFORM
+// set in QF::run(); the AO tasks wait for it, see NOTE4
+static bool QF_isRunning_;
+#endif
+
 //----------------------------------------------------------------------------
 static void task_main(void *pvParameters);  // prototype
 static void task_main(void *pvParameters) { // FreeRTOS task signature
+#ifdef ESP_PLATFORM
+    // wait for the start in QF::run() or QActive::start(), see NOTE4
+    static_cast<void>(ulTaskNotifyTake(pdTRUE, portMAX_DELAY));
+#endif
     QP::QActive::evtLoop_(reinterpret_cast<QP::QActive *>(pvParameters));
 }
 
-} // anonymous namespace
+//............................................................................
+// # free slots for QS, not counting the slots reserved by other posters.
+// NOTE: m_nUsed can exceed m_len, see NOTE4 in qp_port.hpp
+#ifdef Q_SPY
+static QP::QEQueueCtr nFree_(OsObject const & ctr) {
+    return (ctr.m_nUsed < ctr.m_len)
+        ? static_cast<QP::QEQueueCtr>(ctr.m_len - ctr.m_nUsed)
+        : static_cast<QP::QEQueueCtr>(0U);
+}
+#endif // Q_SPY
 
-// The following macro provides the number of free slots in the FreeRTOS
-// queue, see NOTE1 and NOTE2
-#define FREERTOS_QUEUE_GET_FREE() \
-    (m_osObject.m_queue.uxDummy4[1] - m_osObject.m_queue.uxDummy4[0])
+} // anonymous namespace
 
 //============================================================================
 namespace QP {
@@ -84,13 +119,21 @@ bool QActive::postx_(
     // the event to post must not be NULL
     Q_REQUIRE_INCRIT(100, e != nullptr);
 
-    // the number of free slots available in the FreeRTOS queue
-    QEQueueCtr const nFree =
-        static_cast<QEQueueCtr>(FREERTOS_QUEUE_GET_FREE());
+    // all events in the RTOS queue must be counted, see NOTE4 in qp_port.hpp
+    Q_INVARIANT_INCRIT(110,
+        uxQueueMessagesWaitingFromISR(m_eQueue) <= m_osObject.m_nUsed);
 
+#ifdef Q_SPY
+    QEQueueCtr const nFree = nFree_(m_osObject); // # free slots before posting
+#endif
+
+    // NOTE: the sum must not be replaced by (m_len - m_nUsed), see NOTE3
     bool status = ((margin == QF::NO_MARGIN)
-        || (nFree > static_cast<QEQueueCtr>(margin)));
+        || ((m_osObject.m_nUsed + static_cast<std::uint32_t>(margin))
+            < m_osObject.m_len));
     if (status) { // should try to post the event?
+        ++m_osObject.m_nUsed; // reserve the slot *before* the RTOS call
+
 #if (QF_MAX_EPOOL > 0U)
         if (e->poolNum_ != 0U) { // is it a mutable event?
             QEvt_refCtr_inc_(e); // increment the reference counter
@@ -118,6 +161,10 @@ bool QActive::postx_(
             m_eQueue, static_cast<void const *>(&evtPtr), 0U) == pdPASS);
 
         QF_CRIT_ENTRY(); // re-enter crit.sec.
+
+        if (!status) { // refused by FreeRTOS?
+            --m_osObject.m_nUsed; // give the reserved slot back
+        }
     }
 
     if (!status) { // event NOT posted?
@@ -154,6 +201,10 @@ void QActive::postLIFO(QEvt const * const e) noexcept {
     // the posted event must be valid (which includes not NULL)
     Q_REQUIRE_INCRIT(200, e != nullptr);
 
+    // all events in the RTOS queue must be counted, see NOTE4 in qp_port.hpp
+    Q_INVARIANT_INCRIT(210,
+        uxQueueMessagesWaitingFromISR(m_eQueue) <= m_osObject.m_nUsed);
+
 #if (QF_MAX_EPOOL > 0U)
     if (e->poolNum_ != 0U) { // is it a mutable event?
         QEvt_refCtr_inc_(e); // increment the reference counter
@@ -165,9 +216,11 @@ void QActive::postLIFO(QEvt const * const e) noexcept {
         QS_SIG_PRE(e->sig);  // the signal of this event
         QS_OBJ_PRE(this);    // this active object
         QS_2U8_PRE(e->poolNum_, e->refCtr_); // pool-Num & ref-Count
-        QS_EQC_PRE(FREERTOS_QUEUE_GET_FREE()); // # free entries
+        QS_EQC_PRE(nFree_(m_osObject)); // # free entries
         QS_EQC_PRE(0U);      // min # free entries (unknown)
     QS_END_PRE()
+
+    ++m_osObject.m_nUsed; // reserve the slot *before* the RTOS call
 
     QF_CRIT_EXIT(); // exit crit.sect. before calling RTOS API
 
@@ -178,14 +231,13 @@ void QActive::postLIFO(QEvt const * const e) noexcept {
     BaseType_t const err =
         xQueueSendToFront(m_eQueue, static_cast<void const *>(&evtPtr), 0U);
 
-#ifndef Q_UNSAFE
     QF_CRIT_ENTRY();
+    if (err != pdPASS) { // refused by FreeRTOS?
+        --m_osObject.m_nUsed; // give the reserved slot back
+    }
     // LIFO posting to FreeRTOS message queue must succeed, see NOTE3
     Q_ASSERT_INCRIT(230, err == pdPASS);
     QF_CRIT_EXIT();
-#else
-    Q_UNUSED_PAR(err);
-#endif
 }
 //............................................................................
 QEvt const *QActive::get_() noexcept {
@@ -203,12 +255,18 @@ QEvt const *QActive::get_() noexcept {
     Q_UNUSED_PAR(err);
 #endif
 
+    // the received event and all events still in the RTOS queue must be
+    // counted, see NOTE4 in qp_port.hpp
+    Q_INVARIANT_INCRIT(320,
+        uxQueueMessagesWaitingFromISR(m_eQueue) < m_osObject.m_nUsed);
+    --m_osObject.m_nUsed; // release the slot of the received event
+
     QS_BEGIN_PRE(QS_QF_ACTIVE_GET, m_prio)
         QS_TIME_PRE();       // timestamp
         QS_SIG_PRE(evtPtr.e->sig); // the signal of this event
         QS_OBJ_PRE(this);    // this active object
         QS_2U8_PRE(evtPtr.e->poolNum_, evtPtr.e->refCtr_);
-        QS_EQC_PRE(FREERTOS_QUEUE_GET_FREE()); // # free entries available
+        QS_EQC_PRE(nFree_(m_osObject)); // # free entries available
     QS_END_PRE()
 
     QF_CRIT_EXIT();
@@ -249,6 +307,13 @@ void QActive::start(
     QF_CRIT_ENTRY();
     // the FreeRTOS queue must be created correctly
     Q_ASSERT_INCRIT(410, m_eQueue != nullptr);
+
+    // the queue length must fit in 16 bits with room for m_nUsed > m_len
+    Q_REQUIRE_INCRIT(420, qLen <= 0xFF00U);
+
+    // must precede the top-most initial tran., which can post to this AO
+    m_osObject.m_nUsed = 0U;
+    m_osObject.m_len   = static_cast<std::uint16_t>(qLen);
     QF_CRIT_EXIT();
 
     m_prio  = static_cast<std::uint8_t>(prioSpec & 0xFFU); // QP-priority
@@ -269,6 +334,7 @@ void QActive::start(
         freertos_prio = FREERTOS_TASK_PRIO(m_prio);
     }
 
+#ifndef ESP_PLATFORM
     // create the FreeRTOS task for the AO
     m_thread = xTaskCreateStatic(
         &task_main,     // the task function
@@ -283,6 +349,30 @@ void QActive::start(
     // FreeRTOS task must be created correctly
     Q_ASSERT_INCRIT(490, m_thread != nullptr);
     QF_CRIT_EXIT();
+#else // ESP-IDF, see NOTE4
+    // create the FreeRTOS task for the AO on the selected core (or any)
+    m_thread = xTaskCreateStaticPinnedToCore(
+        &task_main,     // the task function
+        taskName,       // the name of the task
+        stkSize/sizeof(portSTACK_TYPE), // stack size (bytes in ESP-IDF)
+        this,           // the 'pvParameters' parameter
+        freertos_prio,  // FreeRTOS priority
+        static_cast<StackType_t *>(stkSto), // stack storage
+        &m_osObject.m_task, // task buffer
+        (m_osObject.m_core != 0U) // core of the task
+            ? static_cast<BaseType_t>(m_osObject.m_core - 1U)
+            : static_cast<BaseType_t>(tskNO_AFFINITY));
+
+    QF_CRIT_ENTRY();
+    // FreeRTOS task must be created correctly
+    Q_ASSERT_INCRIT(490, m_thread != nullptr);
+    bool const isRunning = QF_isRunning_;
+    QF_CRIT_EXIT();
+
+    if (isRunning) { // AO started after QF::run()?
+        static_cast<void>(xTaskNotifyGive(m_thread)); // let the task run
+    }
+#endif // ESP_PLATFORM
 }
 //............................................................................
 #ifdef QACTIVE_CAN_STOP
@@ -306,6 +396,22 @@ void QActive::setAttr(std::uint32_t attr1, void const *attr2) {
             // temporarily store the name, cast 'const' away
             m_osObject.m_task.pxDummy1 = const_cast<void *>(attr2);
             break;
+#ifdef ESP_PLATFORM
+        case TASK_CORE_ATTR: {
+            // core number (0 or 1) or tskNO_AFFINITY
+            BaseType_t const core = static_cast<BaseType_t>(
+                reinterpret_cast<std::intptr_t>(attr2));
+            Q_REQUIRE_INCRIT(520,
+                (core == static_cast<BaseType_t>(tskNO_AFFINITY))
+                || ((0 <= core)
+                    && (core < static_cast<BaseType_t>(portNUM_PROCESSORS))));
+            m_osObject.m_core =
+                (core == static_cast<BaseType_t>(tskNO_AFFINITY))
+                ? 0U
+                : static_cast<std::uint8_t>(core + 1);
+            break;
+        }
+#endif // ESP_PLATFORM
         // ...
         default:
             break;
@@ -346,19 +452,28 @@ bool QActive::postFromISR(
     Q_UNUSED_PAR(sender);
 #endif
 
-    UBaseType_t uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
+    QF_ISR_CRIT_STAT_
+    QF_ISR_CRIT_ENTRY_();
 
     // the event to post must not be NULL
     Q_REQUIRE_INCRIT(600, e != nullptr);
 
-    // the number of free slots available in the FreeRTOS queue
-    QEQueueCtr const nFree =
-        static_cast<QEQueueCtr>(FREERTOS_QUEUE_GET_FREE());
+    // all events in the RTOS queue must be counted, see NOTE4 in qp_port.hpp
+    Q_INVARIANT_INCRIT(610,
+        uxQueueMessagesWaitingFromISR(m_eQueue) <= m_osObject.m_nUsed);
 
+#ifdef Q_SPY
+    QEQueueCtr const nFree = nFree_(m_osObject); // # free slots before posting
+#endif
+
+    // NOTE: the sum must not be replaced by (m_len - m_nUsed), see NOTE3
     // should we try to post the event?
     bool status = ((margin == QF::NO_MARGIN)
-        || (nFree > static_cast<std::uint_fast16_t>(margin)));
+        || ((m_osObject.m_nUsed + static_cast<std::uint32_t>(margin))
+            < m_osObject.m_len));
     if (status) { // should try to post the event?
+        ++m_osObject.m_nUsed; // reserve the slot *before* the RTOS call
+
 #if (QF_MAX_EPOOL > 0U)
         if (e->poolNum_ != 0U) { // is it a mutable event?
             QEvt_refCtr_inc_(e); // increment the reference counter
@@ -376,7 +491,7 @@ bool QActive::postFromISR(
         QS_END_PRE()
 
         // exit crit.sect. before calling RTOS API
-        portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+        QF_ISR_CRIT_EXIT_();
 
         // post the following evtPtr to the RTOS event queue, see NOTE3
         QEvtPtr const evtPtr = {
@@ -386,7 +501,11 @@ bool QActive::postFromISR(
             static_cast<void const *>(&evtPtr), static_cast<BaseType_t *>(par))
             == pdPASS);
 
-        uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
+        QF_ISR_CRIT_ENTRY_();
+
+        if (!status) { // refused by FreeRTOS?
+            --m_osObject.m_nUsed; // give the reserved slot back
+        }
     }
 
     if (!status) { // event NOT posted?
@@ -403,14 +522,14 @@ bool QActive::postFromISR(
             QS_EQC_PRE(margin); // margin requested
         QS_END_PRE()
 
-        portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+        QF_ISR_CRIT_EXIT_();
 
 #if (QF_MAX_EPOOL > 0U)
         QF::gcFromISR(e); // recycle the event to avoid a leak
 #endif
     }
     else {
-        portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+        QF_ISR_CRIT_EXIT_();
     }
 
     return status;
@@ -421,7 +540,8 @@ void QActive::publishFromISR(
     void * const par,
     void const * const sender) noexcept
 {
-    UBaseType_t uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
+    QF_ISR_CRIT_STAT_
+    QF_ISR_CRIT_ENTRY_();
 
     // the event must be valid
     Q_REQUIRE_INCRIT(700, e != nullptr);
@@ -446,20 +566,20 @@ void QActive::publishFromISR(
     // make a local, modifiable copy of the subscriber set
     QPSet subscrSet = QActive_subscrList_[sig].m_set;
 
-    portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+    QF_ISR_CRIT_EXIT_();
 
     if (subscrSet.notEmpty()) { // any subscribers?
         // the highest-prio subscriber
         std::uint_fast8_t p = subscrSet.findMax();
 
-        uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
+        QF_ISR_CRIT_ENTRY_();
 
         // no need to lock the scheduler in the ISR context
         QActive *a = QActive_registry_[p];
         // the AO must be registered with the framework
         Q_ASSERT_INCRIT(720, a != nullptr);
 
-        portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+        QF_ISR_CRIT_EXIT_();
 
         //QF_SCHED_LOCK_(p); // no scheduler locking in FreeRTOS
         do { // loop over all subscribers
@@ -470,22 +590,22 @@ void QActive::publishFromISR(
             if (subscrSet.notEmpty()) {  // still more subscribers?
                 p = subscrSet.findMax(); // highest-prio subscriber
 
-                uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
+                QF_ISR_CRIT_ENTRY_();
 
                 a = QActive_registry_[p];
                 // the AO must be registered with the framework
                 Q_ASSERT_INCRIT(730, a != nullptr);
 
-                portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+                QF_ISR_CRIT_EXIT_();
             }
             else {
                 p = 0U; // no more subscribers
             }
         } while (p != 0U);
 
-        uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
+        QF_ISR_CRIT_ENTRY_();
         Q_ASSERT_INCRIT(590, p == 0U); // all subscribers processed
-        portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+        QF_ISR_CRIT_EXIT_();
 
         //QF_SCHED_UNLOCK_(); // no scheduler locking in FreeRTOS
     }
@@ -502,6 +622,8 @@ void QActive::publishFromISR(
 // QTimeEvt "fromISR"
 
 //............................................................................
+#if (QF_MAX_TICK_RATE > 0U)
+
 void QTimeEvt::tickFromISR(
     std::uint_fast8_t const tickRate,
     void * const par,
@@ -511,7 +633,8 @@ void QTimeEvt::tickFromISR(
     Q_UNUSED_PAR(sender);
 #endif
 
-    UBaseType_t uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
+    QF_ISR_CRIT_STAT_
+    QF_ISR_CRIT_ENTRY_();
 
     Q_REQUIRE_INCRIT(800, tickRate < Q_DIM(QTimeEvt_head_));
 
@@ -557,13 +680,13 @@ void QTimeEvt::tickFromISR(
             // do NOT advance the prev pointer
 
             // exit crit. section to reduce latency
-            portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+            QF_ISR_CRIT_EXIT_();
         }
         else if (ctr == 1U) { // is time event about to expire?
             QActive * const act = te->toActive();
             prev = te->expire_(prev, act, tickRate);
 
-            portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+            QF_ISR_CRIT_EXIT_();
 
             // POST_FROM_ISR() asserts if the queue overflows
             act->POST_FROM_ISR(te,
@@ -575,14 +698,15 @@ void QTimeEvt::tickFromISR(
             te->m_ctr = ctr; // update the original
             prev = te; // advance to this time event
 
-            portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+            QF_ISR_CRIT_EXIT_();
         }
         // re-enter crit. section to continue the loop
-        uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
+        QF_ISR_CRIT_ENTRY_();
     }
 
-    portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+    QF_ISR_CRIT_EXIT_();
 }
+#endif // (QF_MAX_TICK_RATE > 0U)
 
 //----------------------------------------------------------------------------
 #if (QF_MAX_EPOOL > 0U)
@@ -600,7 +724,8 @@ QEvt *QF::newXfromISR_(
         }
     }
 
-    UBaseType_t uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
+    QF_ISR_CRIT_STAT_
+    QF_ISR_CRIT_ENTRY_();
 
     // precondition:
     // - cannot run out of registered pools
@@ -608,7 +733,7 @@ QEvt *QF::newXfromISR_(
 
     ++poolNum; // convert to 1-based poolNum
 
-    portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+    QF_ISR_CRIT_EXIT_();
 
     // get event e (port-dependent)...
     QEvt *e;
@@ -629,18 +754,18 @@ QEvt *QF::newXfromISR_(
         e->refCtr_  = 0U;
 
 #ifdef Q_SPY
-        uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
+        QF_ISR_CRIT_ENTRY_();
         QS_BEGIN_PRE(QS_QF_NEW,
                 static_cast<std::uint_fast8_t>(QS_ID_EP) + poolNum)
             QS_TIME_PRE();        // timestamp
             QS_U16_PRE(evtSize);  // the size of the event
             QS_SIG_PRE(sig);      // the signal of the event
         QS_END_PRE()
-        portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+        QF_ISR_CRIT_EXIT_();
 #endif // def Q_SPY
     }
     else { // event was not allocated
-        uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
+        QF_ISR_CRIT_ENTRY_();
 
         // This assertion means that the event allocation failed,
         // and this failure cannot be tolerated. The most frequent
@@ -654,7 +779,7 @@ QEvt *QF::newXfromISR_(
             QS_SIG_PRE(sig);      // the signal of the event
         QS_END_PRE()
 
-        portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+        QF_ISR_CRIT_EXIT_();
     }
 
     // the returned event e is guaranteed to be valid (not NULL)
@@ -663,7 +788,8 @@ QEvt *QF::newXfromISR_(
 }
 //............................................................................
 void QF::gcFromISR(QEvt const * const e) noexcept {
-    UBaseType_t uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
+    QF_ISR_CRIT_STAT_
+    QF_ISR_CRIT_ENTRY_();
 
     Q_REQUIRE_INCRIT(900, e != nullptr);
 
@@ -683,7 +809,7 @@ void QF::gcFromISR(QEvt const * const e) noexcept {
             Q_ASSERT_INCRIT(805, e->refCtr_ > 0U);
             QEvt_refCtr_dec_(e); // decrement the ref counter
 
-            portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+            QF_ISR_CRIT_EXIT_();
         }
         else { // this is the last reference to this event, recycle it
 
@@ -697,7 +823,7 @@ void QF::gcFromISR(QEvt const * const e) noexcept {
             // pool number must be in range
             Q_ASSERT_INCRIT(910, (poolNum <= priv_.maxPool_)
                                   && (poolNum <= QF_MAX_EPOOL));
-            portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+            QF_ISR_CRIT_EXIT_();
 
             // NOTE: casting 'const' away is legit because 'e' is a pool event
 #ifdef Q_SPY
@@ -710,10 +836,13 @@ void QF::gcFromISR(QEvt const * const e) noexcept {
         }
     }
     else {
-        portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+        QF_ISR_CRIT_EXIT_();
     }
 }
+#endif // (QF_MAX_EPOOL > 0U)
+
 //............................................................................
+// NOTE: QMPool can be also used without event pools (QF_MAX_EPOOL == 0U)
 void *QMPool::getFromISR(
     std::uint_fast16_t const margin,
     std::uint_fast8_t const qsId) noexcept
@@ -722,7 +851,8 @@ void *QMPool::getFromISR(
     Q_UNUSED_PAR(qsId);
 #endif
 
-    UBaseType_t uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
+    QF_ISR_CRIT_STAT_
+    QF_ISR_CRIT_ENTRY_();
 
     // get volatile into temporaries
     void * *pfb = static_cast<void**>(m_freeHead); // pointer to free block
@@ -778,7 +908,7 @@ void *QMPool::getFromISR(
         QS_END_PRE()
     }
 
-    portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+    QF_ISR_CRIT_EXIT_();
 
     return pfb; // return the block or nullptr to the caller
 }
@@ -793,20 +923,24 @@ void QMPool::putFromISR(
 
     void * * const pfb = static_cast<void**>(block);
 
-    UBaseType_t uxSavedInterruptStatus = portSET_INTERRUPT_MASK_FROM_ISR();
+    QF_ISR_CRIT_STAT_
+    QF_ISR_CRIT_ENTRY_();
 
     // get volatile into temporaries
     void * * const freeHead = static_cast<void**>(m_freeHead);
     QMPoolCtr nFree = m_nFree;
 
     Q_REQUIRE_INCRIT(1000, nFree < m_nTot);
-    Q_REQUIRE_INCRIT(1010, (m_start <= pfb) && (pfb < m_end));
+    Q_REQUIRE_INCRIT(1010, (m_start <= pfb) && (pfb <= m_end));
 
     ++nFree; // one more free block in this pool
 
     m_freeHead = pfb; // set as new head of the free list
     m_nFree     = nFree;
     pfb[0]  = freeHead; // link into the list
+#ifndef Q_UNSAFE
+    pfb[1]  = freeHead; // update Duplicate Storage (NOT inverted)
+#endif
 
     QS_BEGIN_PRE(QS_QF_MPOOL_PUT, qsId)
         QS_TIME_PRE();         // timestamp
@@ -814,15 +948,16 @@ void QMPool::putFromISR(
         QS_MPC_PRE(nFree);     // the # free blocks in the pool
     QS_END_PRE()
 
-    portCLEAR_INTERRUPT_MASK_FROM_ISR(uxSavedInterruptStatus);
+    QF_ISR_CRIT_EXIT_();
 }
-#endif // (QF_MAX_EPOOL > 0U)
 
 //============================================================================
 namespace QF {
 
 void QF_INIT_CFGCHK_() {
-    // nothing to do for FreeRTOS
+#ifdef ESP_PLATFORM
+    QF_isRunning_ = false; // the AO tasks wait for QF::run()
+#endif
 }
 //............................................................................
 int_t run() {
@@ -837,9 +972,30 @@ int_t run() {
     QS_CRIT_EXIT();
 #endif // Q_SPY
 
+#ifndef ESP_PLATFORM
     vTaskStartScheduler(); // start the FreeRTOS scheduler--should never return
+#else // ESP-IDF: the scheduler runs already, see NOTE4
+    QF_CRIT_STAT
+    QF_CRIT_ENTRY();
+    QF_isRunning_ = true; // AOs started from now on run at once
+    QF_CRIT_EXIT();
 
-    return 0; // this unreachable return keeps the compiler happy
+    vTaskSuspendAll(); // start all AO tasks together (this core only)
+    for (std::uint_fast8_t p = QF_MAX_ACTIVE; p > 0U; --p) { // high prio 1st
+        QF_CRIT_ENTRY();
+        QActive * const a = QActive_registry_[p];
+        TaskHandle_t const thread = (a != nullptr)
+            ? a->m_thread
+            : static_cast<TaskHandle_t>(nullptr);
+        QF_CRIT_EXIT();
+        if (thread != nullptr) { // AO with a task?
+            static_cast<void>(xTaskNotifyGive(thread)); // let the task run
+        }
+    }
+    static_cast<void>(xTaskResumeAll());
+#endif // ESP_PLATFORM
+
+    return 0; // ESP-IDF: app_main() may return; otherwise unreachable
 }
 //............................................................................
 void stop() {
@@ -870,24 +1026,36 @@ void stop() {
 // than indicated by the QP priorities assigned to the AOs.
 //
 // NOTE2:
-// The official FreeRTOS API uxQueueSpacesAvailable() is not used because
-// that API uses task-level critical section internally. Instead, the free
-// slots calculation happens here in already established critical section.
-// Unfortunately, the bizarre "information obfuscating" policy of FreeRTOS
-// (incorrectly called "information hiding") forces the use of the StaticQueue_t
-// with "dummy" members. This could potentially break in the future releases
-// of FreeRTOS.
-//
-// Currently, the correspondence between xQUEUE and StaticQueue_t is as follows
-// (see queue.c and FreeRTOS.h, respectively):
-//
-// xQUEUE.uxMessagesWaiting == StaticQueue_t.uxDummy4[0];
-// xQUEUE.uxLength          == StaticQueue_t.uxDummy4[1];
+// The port does not ask FreeRTOS for the number of free slots. The official
+// API uxQueueSpacesAvailable() does not see the slots reserved by preempted
+// posters (see NOTE3) and uses the task-level critical section internally.
 //
 // NOTE3:
 // The event posting to FreeRTOS message queue occurs OUTSIDE critical section,
-// which means that the remaining margin of available slots in the queue
-// cannot be guaranteed. The problem is that interrupts and other tasks can
-// preempt the event posting after checking the margin, but before actually
-// posting the event to the queue.
+// which means that interrupts and other tasks can preempt the event posting
+// after checking the margin, but before actually posting the event to the
+// queue. To guarantee the margin anyway, the slot is reserved by incrementing
+// m_nUsed inside the critical section that checks the margin (see also NOTE4 in
+// qp_port.hpp). A poster running in between sees the slot as already used.
+//
+// Posting with QF::NO_MARGIN always counts, and it can take a slot that was
+// reserved, but not used yet, by a preempted posting with margin. In that case
+// FreeRTOS refuses the posting with margin, which is a legal outcome. Posting
+// with QF::NO_MARGIN fails only when the FreeRTOS queue is really full.
+//
+// A task deleted between reserving the slot and calling FreeRTOS never
+// gives the slot back. Posting with margin is then refused too early, but
+// never too late.
+//
+// NOTE4:
+// ESP-IDF (see also NOTE5 in qp_port.hpp): all critical sections, also those
+// of the "FromISR" APIs, take the spinlock QF_spinlock, so the slot
+// reservation of NOTE3 also holds when the posters run on two cores at the
+// same time. The ESP-IDF scheduler runs before app_main(), so an AO task
+// created in QActive::start() would run at once. Instead, it first waits for
+// a task notification, which QF::run() gives to all AO tasks (and
+// QActive::start() gives at once to an AO started after QF::run()). The task
+// notification (index 0) of the AO tasks must not be used otherwise.
+// The stack size is passed in bytes, because StackType_t is uint8_t in
+// ESP-IDF FreeRTOS.
 //

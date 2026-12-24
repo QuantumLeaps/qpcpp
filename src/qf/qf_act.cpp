@@ -53,6 +53,9 @@ char const *version() noexcept {
     // public access to versionStr[] so that it won't be eliminated as unused
     return &versionStr[0];
 }
+
+// const volatile pointer to versionStr[] (in ROM), see qp_pkg.hpp
+char const * const volatile versionPtr_ {&versionStr[0]};
 //............................................................................
 void QEvt_refCtr_inc_(QEvt const * const me) noexcept {
     // NOTE: this function must be called *inside* a critical section

@@ -33,6 +33,11 @@
 
 namespace QP {
 
+// const volatile pointer to the QP version string (defined in qf_act.cpp).
+// Reading it (see QHsm::init() and QMsm::init()) keeps the version string
+// in the image. Namespace-scope volatile (MISRA C++:2023 Rule 10.1.2).
+extern char const * const volatile versionPtr_;
+
 extern std::array<QActive*, QF_MAX_ACTIVE + 1U> QActive_registry_;
 extern QSubscrList *QActive_subscrList_;
 extern QSignal QActive_maxPubSignal_;
@@ -45,6 +50,13 @@ constexpr std::uint8_t QTE_FLAG_IS_LINKED    {1U << 7U}; // linked in its tick-r
 // NOTE: the flags of the QS-RX time-event query (Query-TE) are derived
 // from the counters QTimeEvt::m_nStale and QTimeEvt::m_nPosted in
 // QTimeEvt::getFlags()
+
+// saturation limit of the QTimeEvt::m_nPosted counter (range of QEQueueCtr)
+#if (QF_EQUEUE_CTR_SIZE == 1U)
+constexpr QEQueueCtr QTE_MAX_POSTED {0xFFU};
+#else // (QF_EQUEUE_CTR_SIZE == 2U), validated in qp.hpp
+constexpr QEQueueCtr QTE_MAX_POSTED {0xFFFFU};
+#endif
 
 // operations on the QTimeEvt::flags attribute, performed in std::uint32_t,
 // so that the 8-bit operands are NOT promoted to (signed) int

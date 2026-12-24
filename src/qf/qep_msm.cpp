@@ -134,6 +134,9 @@ void QMsm::init(
     void const * const e,
     std::uint_fast8_t const qsId)
 {
+    // volatile read keeps versionStr[] in the image (see qp_pkg.hpp)
+    static_cast<void>(versionPtr_);
+
 #ifndef Q_SPY
     Q_UNUSED_PAR(qsId);
 #endif

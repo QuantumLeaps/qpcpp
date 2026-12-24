@@ -1,0 +1,37 @@
+# QP/C++ Zephyr module
+# SPDX-License-Identifier: GPL-3.0-or-later OR LicenseRef-QL-commercial
+
+menuconfig QPCPP
+	bool "QP/C++ Real-Time Event Framework"
+	depends on MULTITHREADING
+	help
+	  Enables the QP/C++ Real-Time Event Framework (Active Objects,
+	  hierarchical state machines, event-driven architecture)
+	  running on top of the Zephyr kernel. The application provides
+	  the QP/C++ configuration file qp_config.hpp and adds its directory
+	  to the include path with zephyr_include_directories().
+
+if QPCPP
+
+config QPCPP_IDLE
+	bool "QF idle loop with QP::QF::onIdle() callback (QF_IDLE)"
+	help
+	  After starting the Active Objects, QP::QF::run() lowers the priority
+	  of the main thread to the lowest preemptive Zephyr priority and
+	  calls QP::QF::onIdle() in a loop. The application must provide
+	  QP::QF::onIdle(). Always enabled with QPCPP_QSPY.
+
+config QPCPP_QSPY
+	bool "QS software tracing (Q_SPY)"
+	select QPCPP_IDLE
+	help
+	  Enables the QS software tracing (QP/Spy). The application
+	  must provide the QS callbacks (QP::QS::onStartup(),
+	  QP::QS::onFlush(), QP::QS::onGetTime(), QP::QS::onReset(),
+	  QP::QS::onCommand()) and QP::QF::onIdle() to output the trace
+	  data, typically over a UART.
+
+module = QPCPP
+module-str = QPCPP
+
+endif # QPCPP

@@ -38,6 +38,7 @@
 // QActive event queue and thread types
 #define QACTIVE_EQUEUE_TYPE  struct k_msgq
 #define QACTIVE_THREAD_TYPE  struct k_thread
+#define QACTIVE_OS_OBJ_TYPE  QZephyrCtr // see NOTE3
 
 // QF critical section entry/exit for Zephyr, see NOTE1
 #define QF_CRIT_STAT         k_spinlock_key_t key_;
@@ -54,6 +55,12 @@
 #endif
 
 // include files -------------------------------------------------------------
+// slot accounting for the Zephyr queue of an Active Object, see NOTE3
+struct QZephyrCtr {
+    uint16_t m_nUsed; // # events in the queue plus # slots reserved by posters
+    uint16_t m_len;   // length of the queue [events]
+};
+
 #include "qp.hpp"          // QP platform-independent public interface
 
 namespace QP {
@@ -105,13 +112,43 @@ void onIdle();
 // NOTE1:
 // This QP port to Zephyr assumes that Active Objects will use only the
 // preemptive Zephyr priorities [0..(CONFIG_NUM_PREEMPT_PRIORITIES - 1U)].
-// In this priority numbering, the QP AO priority QF_MAX_ACTIVE (highest)
-// maps to Zephyr priority 0 (highest). The QP AO priority 1 (lowest) maps
-// to Zephyr priority (CONFIG_NUM_PREEMPT_PRIORITIES - 2U).
+// In this priority numbering, the QP AO priority p maps to the Zephyr
+// priority (QF_MAX_ACTIVE - p). The highest QP priority QF_MAX_ACTIVE maps
+// to Zephyr priority 0 (highest) and the QP priority 1 (lowest) maps to
+// (QF_MAX_ACTIVE - 1). With the QF idle loop (QF_IDLE or Q_SPY), the lowest
+// preemptive priority (CONFIG_NUM_PREEMPT_PRIORITIES - 1U) is reserved for
+// the idle loop (see QActive::start() in qf_port.cpp).
 //
 // NOTE2:
 // Zephyr does not support selective scheduler locking up to a given
 // priority ceiling. Therefore, this port uses global Zephyr scheduler lock.
+// CAUTION: In an SMP configuration (CONFIG_SMP), k_sched_lock() prevents
+// preemption only on the calling CPU, so threads on the other CPUs keep
+// running. The QF scheduler lock is then NOT a lock across the CPUs. The
+// QF critical section (k_spin_lock()) remains safe on SMP.
+//
+// NOTE3:
+// The Zephyr queue API is called outside the QF critical section, so the free
+// slots reported by Zephyr can change between checking the margin and sending
+// the event. Therefore the port counts the used slots itself: m_nUsed is
+// incremented in the same critical section that checks the margin (which
+// reserves the slot *before* the Zephyr call) and is decremented once for
+// every received event and for every event refused by Zephyr.
+//
+// m_nUsed can exceed m_len for two reasons: posting without margin is always
+// counted, and Zephyr hands an event directly to a waiting thread without
+// using a slot, while m_nUsed counts the event until the thread runs. For
+// that reason (m_len - m_nUsed) must not be used without checking.
+// Both members are 16-bit, which is the largest range of the native QEQueue
+// (QEQueueCtr), regardless of QF_EQUEUE_CTR_SIZE. QActive::start()
+// limits the queue length, so that m_nUsed cannot overflow.
+//
+// m_nUsed must never be smaller than the number of events in the RTOS queue,
+// which is checked by assertions at every post and get. m_nUsed can be larger,
+// because of the slots reserved by posters, so equality cannot be checked.
+// Applications must not access the RTOS queue of an AO directly: events sent
+// that way trip the assertions, but events removed that way (e.g., flushing
+// the queue) are not detected and make posting with margin fail too early.
 //
 
 #endif // QP_PORT_HPP_

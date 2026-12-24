@@ -32,11 +32,21 @@
 // QS time-stamp size in bytes
 #define QS_TIME_SIZE     4U
 
-// object pointer size in bytes
-#define QS_OBJ_PTR_SIZE  4U
+#include <zephyr/autoconf.h> // Kconfig options (CONFIG_64BIT)
 
-// function pointer size in bytes
-#define QS_FUN_PTR_SIZE  4U
+#ifdef CONFIG_64BIT
+    // object pointer size in bytes
+    #define QS_OBJ_PTR_SIZE  8U
+
+    // function pointer size in bytes
+    #define QS_FUN_PTR_SIZE  8U
+#else
+    // object pointer size in bytes
+    #define QS_OBJ_PTR_SIZE  4U
+
+    // function pointer size in bytes
+    #define QS_FUN_PTR_SIZE  4U
+#endif
 
 //============================================================================
 // NOTE: QS might be used with or without other QP components, in which

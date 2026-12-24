@@ -48,6 +48,17 @@ static void thread_main(ULONG thread_input) { // ThreadX signature
     QP::QActive::evtLoop_(reinterpret_cast<QP::QActive *>(thread_input));
 }
 
+//............................................................................
+// # free slots for QS, not counting the slots reserved by other posters.
+// NOTE: m_nUsed can exceed m_len, see NOTE4 in qp_port.hpp
+#ifdef Q_SPY
+static QP::QEQueueCtr nFree_(QThreadXCtr const & ctr) {
+    return (ctr.m_nUsed < ctr.m_len)
+        ? static_cast<QP::QEQueueCtr>(ctr.m_len - ctr.m_nUsed)
+        : static_cast<QP::QEQueueCtr>(0U);
+}
+#endif // Q_SPY
+
 } // anonymous namespace
 
 //============================================================================
@@ -71,13 +82,23 @@ bool QActive::postx_(
     // the event to post must not be NULL
     Q_REQUIRE_INCRIT(100, e != nullptr);
 
-    // the number of free slots available in the ThreadX queue
-    QEQueueCtr const nFree =
-        static_cast<QEQueueCtr>(m_eQueue.tx_queue_available_storage);
+    // all events in the RTOS queue must be counted, see NOTE4 in qp_port.hpp
+    Q_INVARIANT_INCRIT(110,
+        m_eQueue.tx_queue_enqueued <= m_osObject.m_nUsed);
+    // the queue length must agree with the RTOS
+    Q_INVARIANT_INCRIT(120, m_osObject.m_len == m_eQueue.tx_queue_capacity);
 
+#ifdef Q_SPY
+    QEQueueCtr const nFree = nFree_(m_osObject); // # free slots before posting
+#endif
+
+    // NOTE: the sum must not be replaced by (m_len - m_nUsed), see NOTE3
     bool status = ((margin == QF::NO_MARGIN)
-        || (nFree > static_cast<QEQueueCtr>(margin)));
+        || ((m_osObject.m_nUsed + static_cast<ULONG>(margin))
+            < m_osObject.m_len));
     if (status) { // should try to post the event?
+        ++m_osObject.m_nUsed; // reserve the slot *before* the RTOS call
+
 #if (QF_MAX_EPOOL > 0U)
         if (e->poolNum_ != 0U) { // is it a mutable event?
             QEvt_refCtr_inc_(e); // increment the reference counter
@@ -105,6 +126,10 @@ bool QActive::postx_(
             const_cast<QEvtPtr *>(&evtPtr), TX_NO_WAIT) == TX_SUCCESS);
 
         QF_CRIT_ENTRY(); // re-enter crit.sec.
+
+        if (!status) { // refused by ThreadX?
+            --m_osObject.m_nUsed; // give the reserved slot back
+        }
     }
 
     if (!status) { // event NOT posted?
@@ -141,6 +166,10 @@ void QActive::postLIFO(QEvt const * const e) noexcept {
     // the posted event must be valid (which includes not NULL)
     Q_REQUIRE_INCRIT(200, e != nullptr);
 
+    // all events in the RTOS queue must be counted, see NOTE4 in qp_port.hpp
+    Q_INVARIANT_INCRIT(210,
+        m_eQueue.tx_queue_enqueued <= m_osObject.m_nUsed);
+
 #if (QF_MAX_EPOOL > 0U)
     if (e->poolNum_ != 0U) { // is it a mutable event?
         QEvt_refCtr_inc_(e); // increment the reference counter
@@ -152,9 +181,11 @@ void QActive::postLIFO(QEvt const * const e) noexcept {
         QS_SIG_PRE(e->sig);  // the signal of this event
         QS_OBJ_PRE(this);    // this active object
         QS_2U8_PRE(e->poolNum_, e->refCtr_); // pool-Num & ref-Count
-        QS_EQC_PRE(m_eQueue.tx_queue_available_storage); // # free entries
+        QS_EQC_PRE(nFree_(m_osObject)); // # free entries
         QS_EQC_PRE(0U);      // min # free entries (unknown)
     QS_END_PRE()
+
+    ++m_osObject.m_nUsed; // reserve the slot *before* the RTOS call
 
     QF_CRIT_EXIT(); // exit crit.sect. before calling RTOS API
 
@@ -165,14 +196,13 @@ void QActive::postLIFO(QEvt const * const e) noexcept {
     UINT const err = tx_queue_front_send(&m_eQueue,
         const_cast<QEvtPtr *>(&evtPtr), TX_NO_WAIT);
 
-#ifndef Q_UNSAFE
     QF_CRIT_ENTRY();
+    if (err != TX_SUCCESS) { // refused by ThreadX?
+        --m_osObject.m_nUsed; // give the reserved slot back
+    }
     // LIFO posting to the RTOS queue must succeed, see NOTE3
     Q_ASSERT_INCRIT(230, err == TX_SUCCESS);
     QF_CRIT_EXIT();
-#else
-    Q_UNUSED_PAR(err);
-#endif
 }
 //............................................................................
 QEvt const *QActive::get_() noexcept {
@@ -190,12 +220,18 @@ QEvt const *QActive::get_() noexcept {
     Q_UNUSED_PAR(err);
 #endif
 
+    // the received event and all events still in the RTOS queue must be
+    // counted, see NOTE4 in qp_port.hpp
+    Q_INVARIANT_INCRIT(320,
+        m_eQueue.tx_queue_enqueued < m_osObject.m_nUsed);
+    --m_osObject.m_nUsed; // release the slot of the received event
+
     QS_BEGIN_PRE(QS_QF_ACTIVE_GET, m_prio)
         QS_TIME_PRE();       // timestamp
         QS_SIG_PRE(evtPtr.e->sig); // the signal of this event
         QS_OBJ_PRE(this);    // this active object
         QS_2U8_PRE(evtPtr.e->poolNum_, evtPtr.e->refCtr_);
-        QS_EQC_PRE(m_eQueue.tx_queue_available_storage); // # free entries
+        QS_EQC_PRE(nFree_(m_osObject)); // # free entries
     QS_END_PRE()
 
     QF_CRIT_EXIT();
@@ -236,6 +272,13 @@ void QActive::start(
     QF_CRIT_ENTRY();
     // the ThreadX queue must be created correctly
     Q_ASSERT_INCRIT(400, err == TX_SUCCESS);
+
+    // the queue length must fit in 16 bits with room for m_nUsed > m_len
+    Q_REQUIRE_INCRIT(420, qLen <= 0xFF00U);
+
+    // must precede the top-most initial tran., which can post to this AO
+    m_osObject.m_nUsed = 0U;
+    m_osObject.m_len   = static_cast<USHORT>(qLen);
     QF_CRIT_EXIT();
 
 
@@ -405,8 +448,18 @@ void QFSchedLock::unlock(void) const {
 //
 // NOTE3:
 // The event posting to ThreadX message queue occurs OUTSIDE critical section,
-// which means that the remaining margin of available slots in the queue
-// cannot be guaranteed. The problem is that interrupts and other tasks can
-// preempt the event posting after checking the margin, but before actually
-// posting the event to the queue.
+// which means that interrupts and other threads can preempt the event posting
+// after checking the margin, but before actually posting the event to the
+// queue. To guarantee the margin anyway, the slot is reserved by incrementing
+// m_nUsed inside the critical section that checks the margin (see also NOTE4 in
+// qp_port.hpp). A poster running in between sees the slot as already used.
+//
+// Posting with QF::NO_MARGIN always counts, and it can take a slot that was
+// reserved, but not used yet, by a preempted posting with margin. In that case
+// ThreadX refuses the posting with margin, which is a legal outcome. Posting
+// with QF::NO_MARGIN fails only when the ThreadX queue is really full.
+//
+// A thread terminated between reserving the slot and calling ThreadX never
+// gives the slot back. Posting with margin is then refused too early, but
+// never too late.
 //

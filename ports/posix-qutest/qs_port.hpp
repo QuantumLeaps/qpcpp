@@ -1,4 +1,6 @@
 //============================================================================
+// QP/C++ Real-Time Event Framework (RTEF)
+//
 // Copyright (C) 2005 Quantum Leaps, LLC. All rights reserved.
 //
 //                    Q u a n t u m  L e a P s
@@ -27,11 +29,13 @@
 #ifndef QS_PORT_HPP_
 #define QS_PORT_HPP_
 
-// object pointer size in bytes
-#define QS_OBJ_PTR_SIZE  4U
-
-// function pointer size in bytes
-#define QS_FUN_PTR_SIZE  4U
+#if defined(_WIN64) || defined(__LP64__) || defined(_LP64)  // 64-bit OS?
+    #define QS_OBJ_PTR_SIZE 8U
+    #define QS_FUN_PTR_SIZE 8U
+#else  // 32-bit OS
+    #define QS_OBJ_PTR_SIZE 4U
+    #define QS_FUN_PTR_SIZE 4U
+#endif
 
 //============================================================================
 // NOTE: QS might be used with or without other QP components, in which
